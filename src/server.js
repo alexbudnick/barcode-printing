@@ -104,6 +104,23 @@ app.get("/label", (req, res) => {
       ? safePrice
       : "";
 
+  // Safari uses the macOS driver printable area, which is shorter than the legacy Chrome page.
+  const ua = req.get("user-agent") || "";
+  const safariPrint = /Macintosh/.test(ua) && /Safari\//.test(ua) && !/(Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS)\//.test(ua);
+  const safariCss = safariPrint ? `
+    @page { size: 89mm 27.5mm; margin: 0; }
+    @media print {
+      html, body { width: 100% !important; height: auto !important; min-height: 0 !important; overflow: visible !important; }
+      .label { width: 100%; height: auto; padding: 1.5mm 3mm 1.5mm 2mm; overflow: visible; break-inside: avoid; page-break-inside: avoid; }
+      .safe-area { width: 100%; height: auto; margin: 0; display: block; overflow: visible; }
+      .top-row { height: 4.6mm; }
+      .barcode-wrap { height: 10.5mm; }
+      .barcode { max-height: 10mm; }
+      .bottom-row { height: 4.8mm; }
+    }
+  ` : "";
+  res.vary("User-Agent");
+
   res.send(`<!doctype html>
 <html>
 <head>
@@ -267,6 +284,7 @@ app.get("/label", (req, res) => {
         border: 1px solid #999;
       }
     }
+    ${safariCss}
   </style>
 </head>
 <body>
