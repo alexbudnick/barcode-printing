@@ -121,6 +121,45 @@ app.get("/label", async (req, res) => {
   ` : "";
   res.vary("User-Agent");
 
+  // Safari's native PDF viewer cannot reliably invoke window.print().
+  // Print a single composed SVG image in a minimal HTML page instead.
+  if (safariPrint && !req.query.format) {
+    try {
+      const png = await bwipjs.toBuffer({
+        bcid: "code128", text: sku, scale: 4, height: 14,
+        includetext: false, paddingwidth: 0, paddingheight: 0
+      });
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="252" height="78" viewBox="0 0 252 78">
+        <rect width="252" height="78" fill="white"/>
+        <defs><clipPath id="title"><rect x="10" y="0" width="${location ? 176 : 232}" height="23"/></clipPath><clipPath id="loc"><rect x="189" y="0" width="53" height="23"/></clipPath><clipPath id="sku"><rect x="10" y="55" width="${serial ? 132 : 232}" height="23"/></clipPath><clipPath id="sn"><rect x="142" y="55" width="100" height="23"/></clipPath></defs>
+        <g font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="black">
+          <text x="10" y="17" font-size="10" clip-path="url(#title)">${safeName}</text>
+          ${location ? `<text x="242" y="17" font-size="9" text-anchor="end" clip-path="url(#loc)">${safeLocation}</text>` : ""}
+          <image x="18" y="22" width="216" height="31" preserveAspectRatio="xMidYMid meet" href="data:image/png;base64,${png.toString("base64")}"/>
+          <text x="10" y="68" font-size="10" clip-path="url(#sku)">${safeSku}</text>
+          ${serial ? `<text x="242" y="68" font-size="9" text-anchor="end" clip-path="url(#sn)">SN: ${safeSerial}</text>` : ""}
+        </g>
+      </svg>`;
+      const src = "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64");
+      const pdfUrl = new URLSearchParams({sku, name, location, price, serial, format:"pdf"}).toString();
+      return res.set("Cache-Control","no-store").send(`<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${safeSku} Label</title>
+<style>
+@page { margin: 0; }
+html,body { margin: 0; padding: 0; background: white; }
+.label-image { display: block; width: 3.2in; height: auto; margin: 0; }
+@media screen { body { padding: 20px; font: 14px Arial,sans-serif; background: #eee; } .actions { margin-top: 12px; } }
+@media print { html,body { width: auto; height: auto; overflow: visible; } .label-image { margin: 0.025in auto 0; break-inside: avoid; } .actions { display:none !important; } }
+</style></head><body>
+<img class="label-image" src="${src}" alt="${safeSku} barcode label">
+<div class="actions"><button onclick="window.print()">Print label</button> <a href="/label?${escapeHtml(pdfUrl)}">Open PDF instead</a></div>
+<script>window.addEventListener("load", () => { setTimeout(() => window.print(), 500); });</script>
+</body></html>`);
+    } catch (error) {
+      console.error("Safari image generation failed:", error.message);
+    }
+  }
+
   // PDF bypasses WebKit's HTML print pagination and clipping entirely.
   // Keep the original HTML path for every non-Safari browser and as a manual fallback.
   if ((safariPrint && req.query.format !== "html") || req.query.format === "pdf") {
