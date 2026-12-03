@@ -149,7 +149,7 @@ app.get("/label", async (req, res) => {
 html,body { margin: 0; padding: 0; background: white; }
 .label-image { display: block; width: 3.2in; height: auto; margin: 0; }
 @media screen { body { padding: 20px; font: 14px Arial,sans-serif; background: #eee; } .actions { margin-top: 12px; } }
-@media print { html,body { width: auto; height: auto; overflow: visible; } .label-image { margin: 0 auto; transform: translateY(0.32in); break-inside: avoid; } .actions { display:none !important; } }
+@media print { @page { size: auto; margin: 0; } html,body { width: 100%; height: 100%; margin: 0 !important; padding: 0 !important; overflow: hidden !important; } .label-image { position: absolute; top: 0.38in; left: 50%; width: 3.10in; height: 0.68in; margin: 0; transform: translateX(-50%); object-fit: fill; } .actions { display:none !important; } }
 </style></head><body>
 <img class="label-image" src="${src}" alt="${safeSku} barcode label">
 <div class="actions"><button onclick="window.print()">Print label</button> <a href="/label?${escapeHtml(pdfUrl)}">Open PDF instead</a></div>
