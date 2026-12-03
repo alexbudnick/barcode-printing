@@ -71,6 +71,10 @@ export function registerDirectPrint(app, {json, makeBarcode, env=process.env, no
     res.set("Set-Cookie",COOKIE+"="+sign(owner,expires)+"; Max-Age="+(SESSION_MS/1000)+"; Path=/; Secure; HttpOnly; SameSite=Lax");
     res.json({ok:true,online:queue.online()});
   });
+  app.get("/direct/test-barcode",noStore,available,async(req,res)=>{
+    try { const png=await makeBarcode("AFFOG-TEST");res.json({barcode:png.toString("base64")}); }
+    catch(error){res.status(500).json({error:"Unable to render test barcode."});}
+  });
   app.get("/direct/status",noStore,available,browserAuth,(req,res)=>res.json({online:queue.online()}));
   app.post("/direct/jobs",noStore,available,sameOrigin,browserAuth,jsonBody,async(req,res)=>{
     try {
