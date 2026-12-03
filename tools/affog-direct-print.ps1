@@ -77,7 +77,8 @@ public static class AffogNativeLabel {
         int start=-1;
         int y=image.Height/2;
         for(int m=0;m<=modules;m++){
-            bool black=m<modules && image.GetPixel(m*4+2,y).R<128;
+            Color pixel=m<modules?image.GetPixel(m*4+2,y):Color.Transparent;
+            bool black=m<modules && pixel.A>127 && pixel.R<128 && pixel.G<128 && pixel.B<128;
             if(black && start<0) start=m;
             if(!black && start>=0) {g.FillRectangle(Brushes.Black,x+start*unit,area.Y,(m-start)*unit,area.Height);start=-1;}
         }
