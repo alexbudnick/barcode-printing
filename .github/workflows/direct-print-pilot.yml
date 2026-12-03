@@ -1,0 +1,51 @@
+name: Direct print pilot validation
+on:
+  push:
+    branches: [direct-print-pilot]
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund --ignore-scripts
+      - run: node --check src/server.js && node --check src/direct-print.js && node --check src/print-queue.js
+      - run: node --test tests/direct-print.test.js
+  native-renderer:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund --ignore-scripts
+      - name: Generate representative barcode
+        shell: powershell
+        run: |
+          node --input-type=module -e 'import bwip from "bwip-js"; import fs from "node:fs"; fs.writeFileSync("sample-barcode.png",await bwip.toBuffer({bcid:"code128",text:"C11192614",scale:4,height:14,includetext:false,paddingwidth:0,paddingheight:0}));'
+          if ($LASTEXITCODE -ne 0) { throw "Barcode generation failed" }
+      - name: Compile native Windows renderer and produce printer-free sample
+        shell: powershell
+        run: |
+          .\tools\affog-direct-print.ps1 -RenderPreviewPath "native-label-preview.png" -PreviewBarcodePath "sample-barcode.png"
+          if (-not (Test-Path "native-label-preview.png")) { throw "No native preview produced" }
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = New-Object System.Drawing.Bitmap((Resolve-Path "native-label-preview.png").Path)
+          try {
+            if ($bitmap.Width -ne 1050 -or $bitmap.Height -ne 327) { throw "Wrong label dimensions" }
+            $black=0
+            for ($x=0; $x -lt $bitmap.Width; $x++) { if ($bitmap.GetPixel($x,160).R -lt 128) { $black++ } }
+            if ($black -lt 80 -or $black -gt 500) { throw "Barcode scanline does not contain plausible bars" }
+            Write-Host "Native 300 DPI preview and barcode scanline validated."
+          } finally { $bitmap.Dispose() }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-label-preview
+          path: native-label-preview.png
+          retention-days: 7
