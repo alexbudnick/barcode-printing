@@ -28,7 +28,7 @@ jobs:
       - name: Generate representative barcode
         shell: powershell
         run: |
-          node --input-type=module -e 'import bwip from "bwip-js"; import fs from "node:fs"; fs.writeFileSync("sample-barcode.png",await bwip.toBuffer({bcid:"code128",text:"C11192614",scale:4,height:14,includetext:false,paddingwidth:0,paddingheight:0}));'
+          'import bwip from "bwip-js"; import fs from "node:fs"; fs.writeFileSync("sample-barcode.png",await bwip.toBuffer({bcid:"code128",text:"C11192614",scale:4,height:14,includetext:false,paddingwidth:0,paddingheight:0}));' | node --input-type=module
           if ($LASTEXITCODE -ne 0) { throw "Barcode generation failed" }
       - name: Compile native Windows renderer and produce printer-free sample
         shell: powershell
