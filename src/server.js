@@ -1,8 +1,13 @@
 import express from "express";
 import bwipjs from "bwip-js";
+import { registerDirectPrint } from "./direct-print.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
+const directPrint = registerDirectPrint(app, {
+  json: express.json,
+  makeBarcode: sku => bwipjs.toBuffer({bcid:"code128",text:sku,scale:4,height:14,includetext:false,paddingwidth:0,paddingheight:0})
+});
 
 function clean(value) {
   return String(value || "").trim();
@@ -121,9 +126,15 @@ app.get("/label", async (req, res) => {
   ` : "";
   res.vary("User-Agent");
 
+  // Direct printing is opt-in; Windows/Chrome default HTML is unchanged.
+  const appleMobile = /iPhone|iPad|iPod/.test(ua);
+  if (directPrint.enabled && (req.query.format === "direct" || (!req.query.format && (safariPrint || appleMobile)))) {
+    return res.set("Cache-Control","no-store").send(directPrint.render({sku,name,location,serial}));
+  }
+
   // Safari's native PDF viewer cannot reliably invoke window.print().
   // Print a single composed SVG image in a minimal HTML page instead.
-  if (safariPrint && !req.query.format) {
+  if (safariPrint && req.query.format === "svg") {
     try {
       const png = await bwipjs.toBuffer({
         bcid: "code128", text: sku, scale: 4, height: 14,
