@@ -10,12 +10,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund --ignore-scripts
       - run: node --check src/server.js && node --check src/direct-print.js && node --check src/print-queue.js
-      - run: node --test tests/direct-print.test.js
+      - run: node --test tests/*.test.js
   native-renderer:
     runs-on: windows-latest
     timeout-minutes: 8
