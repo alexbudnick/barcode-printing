@@ -6,7 +6,10 @@ param(
   [string]$PrinterName = 'DYMO LabelWriter 450 Turbo',
   [switch]$Configure,
   [switch]$CheckOnly,
-  [switch]$TestPrint
+  [switch]$TestPrint,
+  [switch]$CompileOnly,
+  [string]$RenderPreviewPath,
+  [string]$PreviewBarcodePath
 )
 $ErrorActionPreference = 'Stop'
 $Server = $Server.TrimEnd('/')
@@ -70,10 +73,10 @@ public static class AffogNativeLabel {
     private static void Barcode(Graphics g,Bitmap image,RectangleF area) {
         if(image.Width<=0 || image.Width%4!=0) throw new InvalidOperationException("Unexpected barcode module width.");
         int modules=image.Width/4;
-        int dotPerModule=(int)Math.Floor(area.Width*g.DpiX/100.0/(modules+20));
+        int dotPerModule=(int)Math.Floor(area.Width*g.DpiX/(modules+20));
         if(dotPerModule<2) throw new InvalidOperationException("Barcode too long for the physical label; no print attempted.");
-        float unit=100f*dotPerModule/g.DpiX;
-        float x=(float)(Math.Round((area.X+(area.Width-modules*unit)/2)*g.DpiX/100.0)*100.0/g.DpiX);
+        float unit=dotPerModule/g.DpiX;
+        float x=(float)(Math.Round((area.X+(area.Width-modules*unit)/2)*g.DpiX)/g.DpiX);
         int start=-1;
         int y=image.Height/2;
         for(int m=0;m<=modules;m++){
@@ -81,6 +84,40 @@ public static class AffogNativeLabel {
             bool black=m<modules && pixel.A>127 && pixel.R<128 && pixel.G<128 && pixel.B<128;
             if(black && start<0) start=m;
             if(!black && start>=0) {g.FillRectangle(Brushes.Black,x+start*unit,area.Y,(m-start)*unit,area.Height);start=-1;}
+        }
+    }
+
+    // World coordinates in physical inches on both screen and printer Graphics.
+    private static void DrawLabel(Graphics g,RectangleF area,string sku,string name,string location,string serial,Bitmap image) {
+        g.SmoothingMode=SmoothingMode.None;
+        g.TextRenderingHint=TextRenderingHint.SingleBitPerPixelGridFit;
+        float top=area.Height*0.23f, bottom=area.Height*0.23f;
+        float gap=0.02f;
+        using(Font title=new Font("Arial",10.6f,FontStyle.Bold,GraphicsUnit.Point))
+        using(Font skuFont=new Font("Arial",10.4f,FontStyle.Bold,GraphicsUnit.Point))
+        using(Font meta=new Font("Arial",9.0f,FontStyle.Bold,GraphicsUnit.Point)) {
+            float locWidth=String.IsNullOrEmpty(location)?0:Math.Min(0.75f,area.Width*0.25f);
+            Text(g,String.IsNullOrEmpty(name)?sku:name,title,new RectangleF(area.X,area.Y,area.Width-locWidth-(locWidth>0?gap:0),top),false);
+            if(locWidth>0)Text(g,location,meta,new RectangleF(area.Right-locWidth,area.Y,locWidth,top),true);
+            float barWidth=Math.Min(1.8f,area.Width-0.14f);
+            Barcode(g,image,new RectangleF(area.X+(area.Width-barWidth)/2,area.Y+top+gap,barWidth,area.Height-top-bottom-gap*2));
+            float serialWidth=String.IsNullOrEmpty(serial)?0:Math.Min(1.33f,area.Width*0.46f);
+            Text(g,sku,skuFont,new RectangleF(area.X,area.Bottom-bottom,area.Width-serialWidth-(serialWidth>0?gap:0),bottom),false);
+            if(serialWidth>0)Text(g,"SN: "+serial,meta,new RectangleF(area.Right-serialWidth,area.Bottom-bottom,serialWidth,bottom),true);
+        }
+    }
+
+    public static void Preview(string output,string barcode) {
+        using(MemoryStream stream=new MemoryStream(Convert.FromBase64String(barcode)))
+        using(Bitmap bars=new Bitmap(stream))
+        using(Bitmap canvas=new Bitmap(1050,327)) {
+            canvas.SetResolution(300,300);
+            using(Graphics g=Graphics.FromImage(canvas)) {
+                g.PageUnit=GraphicsUnit.Inch;
+                g.Clear(Color.White);
+                DrawLabel(g,new RectangleF(0.08f,0.08f,3.30f,0.93f),"C11192614","Fender MIJ Precision Bass","D3A","P026916",bars);
+            }
+            canvas.Save(output,System.Drawing.Imaging.ImageFormat.Png);
         }
     }
 
@@ -93,34 +130,19 @@ public static class AffogNativeLabel {
             d.PrintPage += delegate(object sender,PrintPageEventArgs e) {
                 e.HasMorePages=false;
                 Graphics g=e.Graphics;
-                g.PageUnit=GraphicsUnit.Display; // hundredths of an inch for a printer
+                g.PageUnit=GraphicsUnit.Inch; // physical units, independent of printer DPI
                 RectangleF physical=e.PageSettings.PrintableArea;
                 if(e.PageBounds.Width<340 || e.PageBounds.Width>360 || e.PageBounds.Height<103 || e.PageBounds.Height>120 ||
                     physical.Width<285 || physical.Width>360 || physical.Height<70 || physical.Height>120)
                     throw new InvalidOperationException("Unexpected driver page dimensions. Check 30252 paper selection.");
                 // With OriginAtMargins=false the printer Graphics origin is its printable area.
                 // Honor the actual driver clip rectangle, not a browser's page margins.
-                RectangleF area=new RectangleF(0,0,physical.Width,physical.Height);
+                RectangleF area=new RectangleF(0,0,physical.Width/100f,physical.Height/100f);
                 RectangleF visible=g.VisibleClipBounds;
                 if(visible.Width>0 && visible.Height>0) area=RectangleF.Intersect(area,visible);
-                area.Inflate(-5,-4);
-                if(area.Width<270 || area.Height<60) throw new InvalidOperationException("Driver printable area is too small.");
-                g.SmoothingMode=SmoothingMode.None;
-                g.TextRenderingHint=TextRenderingHint.SingleBitPerPixelGridFit;
-                float top=area.Height*0.23f, bottom=area.Height*0.23f;
-                float gap=2;
-                using(Font title=new Font("Arial",10.6f,FontStyle.Bold,GraphicsUnit.Point))
-                using(Font skuFont=new Font("Arial",10.4f,FontStyle.Bold,GraphicsUnit.Point))
-                using(Font meta=new Font("Arial",9.0f,FontStyle.Bold,GraphicsUnit.Point)) {
-                    float locWidth=String.IsNullOrEmpty(location)?0:Math.Min(75,area.Width*0.25f);
-                    Text(g,String.IsNullOrEmpty(name)?sku:name,title,new RectangleF(area.X,area.Y,area.Width-locWidth-(locWidth>0?gap:0),top),false);
-                    if(locWidth>0)Text(g,location,meta,new RectangleF(area.Right-locWidth,area.Y,locWidth,top),true);
-                    float barWidth=Math.Min(180,area.Width-14);
-                    Barcode(g,image,new RectangleF(area.X+(area.Width-barWidth)/2,area.Y+top+gap,barWidth,area.Height-top-bottom-gap*2));
-                    float serialWidth=String.IsNullOrEmpty(serial)?0:Math.Min(133,area.Width*0.46f);
-                    Text(g,sku,skuFont,new RectangleF(area.X,area.Bottom-bottom,area.Width-serialWidth-(serialWidth>0?gap:0),bottom),false);
-                    if(serialWidth>0)Text(g,"SN: "+serial,meta,new RectangleF(area.Right-serialWidth,area.Bottom-bottom,serialWidth,bottom),true);
-                }
+                area.Inflate(-0.05f,-0.04f);
+                if(area.Width<2.70f || area.Height<0.60f) throw new InvalidOperationException("Driver printable area is too small.");
+                DrawLabel(g,area,sku,name,location,serial,image);
                 rendered=true;
             };
             d.Print();
@@ -129,6 +151,14 @@ public static class AffogNativeLabel {
     }
 }
 '@
+}
+if ($CompileOnly) { Write-Host 'Native renderer compiled successfully.'; return }
+if ($RenderPreviewPath) {
+  if (-not $PreviewBarcodePath) { throw 'Provide -PreviewBarcodePath with a scale=4 Code128 PNG.' }
+  $barcode=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $PreviewBarcodePath).Path))
+  [AffogNativeLabel]::Preview([IO.Path]::GetFullPath($RenderPreviewPath),$barcode)
+  Write-Host "Native preview generated: $RenderPreviewPath (no printer required)."
+  return
 }
 Write-Host ([AffogNativeLabel]::Check($PrinterName))
 if ($CheckOnly) { return }
