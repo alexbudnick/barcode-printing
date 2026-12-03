@@ -72,7 +72,7 @@ app.get("/barcode", async (req, res) => {
   }
 });
 
-app.get("/label", (req, res) => {
+app.get("/label", async (req, res) => {
   const sku = clean(req.query.sku);
   const name = clampText(req.query.name, 72);
   const location = clean(req.query.location);
@@ -120,6 +120,50 @@ app.get("/label", (req, res) => {
     }
   ` : "";
   res.vary("User-Agent");
+
+  // PDF bypasses WebKit's HTML print pagination and clipping entirely.
+  // Keep the original HTML path for every non-Safari browser and as a manual fallback.
+  if ((safariPrint && req.query.format !== "html") || req.query.format === "pdf") {
+    try {
+      const { default: PDFDocument } = await import("pdfkit");
+      const png = await bwipjs.toBuffer({
+        bcid: "code128", text: sku, scale: 4, height: 14,
+        includetext: false, paddingwidth: 0, paddingheight: 0
+      });
+      const doc = new PDFDocument({ size: [252, 78.48], margin: 0, autoFirstPage: true });
+      const chunks = [];
+      const finished = new Promise((resolve, reject) => {
+        doc.on("data", chunk => chunks.push(chunk));
+        doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.on("error", reject);
+      });
+      function fit(value, x, y, width, fontSize, align = "left") {
+        doc.font("Helvetica-Bold").fontSize(fontSize);
+        let str = String(value || "");
+        while (str.length && doc.widthOfString(str) > width) {
+          str = str.endsWith("…") ? str.slice(0, -2) + "…" : str.slice(0, -1) + "…";
+          if (str === "…") break;
+        }
+        const offset = align === "right" ? Math.max(0, width - doc.widthOfString(str)) : 0;
+        doc.text(str, x + offset, y, { lineBreak: false });
+      }
+      const locWidth = location ? 53 : 0;
+      fit(name || sku, 10, 7, 232 - locWidth, 10);
+      if (location) fit(location, 189, 7, 53, 9, "right");
+      doc.image(png, 18, 22, { fit: [216, 32], align: "center", valign: "center" });
+      const snWidth = serial ? 100 : 0;
+      fit(sku, 10, 58, 232 - snWidth, 10);
+      if (serial) fit("SN: " + serial, 142, 58, 100, 9, "right");
+      doc.end();
+      const pdf = await finished;
+      return res.set("Content-Type", "application/pdf")
+        .set("Content-Disposition", "inline")
+        .set("Cache-Control", "no-store").send(pdf);
+    } catch (error) {
+      console.error("Safari PDF generation failed:", error.message);
+      // Preserve the existing label page if PDF rendering is unavailable.
+    }
+  }
 
   res.send(`<!doctype html>
 <html>
